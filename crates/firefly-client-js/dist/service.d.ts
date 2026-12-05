@@ -1,4 +1,4 @@
-import { GroupMessages, GroupMessage, GroupKeyPackages, PreKeyBundles, UserMessages, ConversationStart, Conversations, Groups, SignedToken, GroupKeyPackage, Group, PreKeyBundle, CreateMeetingRequest, CreateMeetingResponse, JoinMeetingRequest, JoinMeetingResponse, LeaveMeetingRequest, EndMeetingRequest, GetActiveSessionResponse } from "firefly-protos-js";
+import { GroupMessage, GroupKeyPackages, PreKeyBundles, UserMessages, ConversationStart, Conversations, Groups, SignedToken, GroupKeyPackage, Group, PreKeyBundle, CreateMeetingRequest, CreateMeetingResponse, JoinMeetingRequest, JoinMeetingResponse, LeaveMeetingRequest, EndMeetingRequest, GetActiveSessionResponse } from "firefly-protos-js";
 export declare class HttpError extends Error {
     statusCode: number;
     responseText: string;
@@ -10,11 +10,6 @@ export declare class FireflyService {
     constructor(baseUrl: string, getAuthToken: () => Promise<string>);
     private req;
     getJWKS(): Promise<any>;
-    getGroupMessages(opts: {
-        groupId?: number;
-        startAfter?: bigint;
-        limit?: number;
-    }): Promise<GroupMessages>;
     getKeyPackages(): Promise<GroupKeyPackages>;
     getKeyPackage(username: string): Promise<GroupKeyPackage>;
     getPreKeyBundles(): Promise<PreKeyBundles>;
