@@ -8088,6 +8088,20 @@ impl FfiFireflyWsClient {
             .map(|(address_id, _, _)| address_id)
             .collect())
     }
+    /// Signs a device proof `payload` with this device's MLS signature key for the group. The
+    /// payload must start with `firefly_core::DEVICE_PROOF_PREFIX`; anything else is refused.
+    /// `credential` in the result is the device's leaf key in the group.
+    pub async fn sign_device_proof(&self, group_id: u64, payload: &[u8]) -> anyhow::Result<firefly_core::DeviceProof> {
+        anyhow::ensure!(firefly_core::device_proof::has_prefix(payload), "device proof payload must start with the device proof prefix");
+        let identity = self.inner.ensure_mls_client_initialized().await?.identity();
+        self.inner.get_mls_group(group_id).await?.sign_device_proof(&identity, payload).await
+    }
+    /// Whether `signature` over the device proof `payload` was made by the device whose leaf key
+    /// is `credential`, a leaf of `username` in the group's current roster (as this device has
+    /// it). Errs only when the group can't be loaded.
+    pub async fn verify_device_proof(&self, group_id: u64, username: &str, credential: &[u8], payload: &[u8], signature: &[u8]) -> anyhow::Result<bool> {
+        Ok(self.inner.get_mls_group(group_id).await?.verify_device_proof(username, credential, payload, signature).await)
+    }
     pub async fn remove_gone_devices_from_groups(&self, force: bool) -> anyhow::Result<usize> {
         let name = self.inner.callbacks.name().to_string();
         CURRENT_CLIENT.scope(name, self.inner.remove_gone_devices_from_groups(force)).await

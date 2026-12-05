@@ -9,6 +9,11 @@ pub const MESSAGE_TYPE_PINNED: u32 = 1 << 0;
 pub const MESSAGE_TYPE_HIDDEN: u32 = 1 << 1;
 pub const MESSAGE_TYPE_HISTORY_KEYS: u32 = 1 << 2;
 
+/// An agent card in a workflow channel (group channel type 3): an ordinary message whose text
+/// ends in a fenced `gopala-agent` JSON block. Readers trust it only when its MLS-authenticated
+/// sender is the agent it names.
+pub const MESSAGE_TYPE_AGENT_CARD: u32 = 1 << 3;
+
 /// `UserMessage.settings` bits understood by the server.
 /// The message targets the sender's own devices.
 pub const USER_MESSAGE_SETTINGS_SELF_DEVICE: u32 = 1 << 0;

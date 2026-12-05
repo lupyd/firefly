@@ -35,6 +35,7 @@ use std::sync::Arc;
 
 pub mod client;
 pub mod config;
+pub mod device_proof;
 pub mod extension;
 pub mod jwk;
 pub mod rules;
@@ -42,6 +43,8 @@ pub mod server;
 pub mod sorted_search;
 pub mod storage_provider;
 pub mod utils;
+
+pub use device_proof::{DEVICE_PROOF_PREFIX, DeviceProof};
 
 #[derive(Debug)]
 pub struct EncryptedMessage {
@@ -1249,6 +1252,43 @@ impl FireflyMlsGroup {
         let group = self.group.lock().await;
         let identity = group.current_member_signing_identity()?;
         Ok(FireflyCredential::from_signing_identity(identity)?.valid_until_secs()?)
+    }
+
+    /// Signs a device proof `payload` (it must start with [`DEVICE_PROOF_PREFIX`]) with this
+    /// device's MLS signature key, `identity`'s, which must be the key of its leaf in the group.
+    pub async fn sign_device_proof(
+        &self,
+        identity: &FireflyIdentity,
+        payload: &[u8],
+    ) -> anyhow::Result<DeviceProof> {
+        let leaf_key = self.group.lock().await.current_member_signing_identity()?.signature_key.clone();
+        anyhow::ensure!(
+            leaf_key == identity.public,
+            "this device's leaf in group {} has another signature key",
+            self.group_id
+        );
+        device_proof::sign(identity.secret(), &leaf_key, payload).await
+    }
+
+    /// Whether `signature` over `payload` (which must start with [`DEVICE_PROOF_PREFIX`]) was made
+    /// by the device whose leaf key is `credential`, a leaf of `username` in the current roster
+    /// with a live credential.
+    pub async fn verify_device_proof(
+        &self,
+        username: &str,
+        credential: &[u8],
+        payload: &[u8],
+        signature: &[u8],
+    ) -> bool {
+        let now = crate::utils::get_current_timestamp_in_secs();
+        let key = {
+            let group = self.group.lock().await;
+            device_proof::member_key(group.roster().members_iter(), username, credential, now)
+        };
+        match key {
+            Some(key) => device_proof::verify(&key, payload, signature).await,
+            None => false,
+        }
     }
 
     pub async fn update_leaf(&self, identity: &FireflyIdentity) -> anyhow::Result<u64> {

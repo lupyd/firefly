@@ -1,6 +1,6 @@
-import { FireflyClientNode, protos, initLogger, MlsKeyPackageStorage, MlsGroupStateStorage, MlsPreSharedKeyStorage, UserMessageStorage, GroupMessageStorage, GroupInfoStorage, KeyValueStorage, SignalStateStorage, StorageProviders, RawUserMessage, RawGroupMessage, RawGroupInfo, RawFavouriteMessage, RawFavoriteMessage, RawSearchResultItem } from 'firefly-client-node';
-export type { MlsKeyPackageStorage, MlsGroupStateStorage, MlsPreSharedKeyStorage, UserMessageStorage, GroupMessageStorage, GroupInfoStorage, KeyValueStorage, SignalStateStorage, StorageProviders, RawUserMessage, RawGroupMessage, RawGroupInfo, RawFavouriteMessage, RawFavoriteMessage, RawSearchResultItem, };
-export { UserPermission, DEFAULT_GROUP_PERMISSIONS } from 'firefly-client-node';
+import { FireflyClientNode, protos, initLogger, MlsKeyPackageStorage, MlsGroupStateStorage, MlsPreSharedKeyStorage, UserMessageStorage, GroupMessageStorage, GroupInfoStorage, KeyValueStorage, SignalStateStorage, StorageProviders, RawUserMessage, RawGroupMessage, RawGroupInfo, RawFavouriteMessage, RawFavoriteMessage, RawSearchResultItem, DeviceProof } from 'firefly-client-node';
+export type { MlsKeyPackageStorage, MlsGroupStateStorage, MlsPreSharedKeyStorage, UserMessageStorage, GroupMessageStorage, GroupInfoStorage, KeyValueStorage, SignalStateStorage, StorageProviders, RawUserMessage, RawGroupMessage, RawGroupInfo, RawFavouriteMessage, RawFavoriteMessage, RawSearchResultItem, DeviceProof, };
+export { UserPermission, DEFAULT_GROUP_PERMISSIONS, MESSAGE_TYPE_AGENT_CARD, CHANNEL_TYPE_WORKFLOW, DEVICE_PROOF_PREFIX, } from 'firefly-client-node';
 export interface ClientConfig {
     port?: number;
     redirector?: string;
@@ -102,6 +102,8 @@ export declare class FireflyClient {
     onMemberJoin(handler: MemberEventHandler): void;
     onMemberLeave(handler: MemberEventHandler): void;
     private _getGroupExtension;
+    signDeviceProof(groupId: number, payload: Uint8Array): Promise<DeviceProof>;
+    verifyDeviceProof(groupId: number, username: string, credential: Uint8Array, payload: Uint8Array, signature: Uint8Array): Promise<boolean>;
     getGroupMembers(groupId: number): Promise<GroupMember[]>;
     getGroupChannels(groupId: number): Promise<GroupChannel[]>;
     isGroupAdmin(groupId: number, username: string, permission?: number): Promise<boolean>;

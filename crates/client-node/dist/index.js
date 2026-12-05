@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FireflyClientNode = exports.initLogger = exports.DEFAULT_GROUP_PERMISSIONS = exports.UserPermission = exports.protos = void 0;
+exports.FireflyClientNode = exports.initLogger = exports.DEVICE_PROOF_PREFIX = exports.CHANNEL_TYPE_WORKFLOW = exports.MESSAGE_TYPE_AGENT_CARD = exports.DEFAULT_GROUP_PERMISSIONS = exports.UserPermission = exports.protos = void 0;
 // @ts-ignore
 const wasmPkg = __importStar(require("../wasm/firefly_client_node.js"));
 exports.protos = __importStar(require("./protos/message"));
@@ -50,6 +50,12 @@ var UserPermission;
     UserPermission[UserPermission["NullPermission"] = 128] = "NullPermission";
 })(UserPermission || (exports.UserPermission = UserPermission = {}));
 exports.DEFAULT_GROUP_PERMISSIONS = UserPermission.SeeMessage | UserPermission.AddMessage;
+/** `GroupMessageInner.message_type` bit of an agent card (firefly_protos::MESSAGE_TYPE_AGENT_CARD). */
+exports.MESSAGE_TYPE_AGENT_CARD = 1 << 3;
+/** Group channel kind of a workflow channel (firefly_core::config::CHANNEL_TYPE_WORKFLOW). */
+exports.CHANNEL_TYPE_WORKFLOW = 3;
+/** Every device proof payload starts with exactly this. */
+exports.DEVICE_PROOF_PREFIX = 'gopala-monitor-v1\n';
 const initLogger = (filePath) => {
     // The wasm export is `initLogger` (js_name); keep `init_logger` as a fallback for older builds.
     const init = wasmPkg.initLogger ?? wasmPkg.init_logger;
@@ -144,6 +150,16 @@ class FireflyClientNode {
     }
     async getGroupExtension(groupId) {
         return await this.inner.getGroupExtension(groupId);
+    }
+    /** Signs a device proof payload (it must start with "gopala-monitor-v1\n") with this device's
+     * MLS signature key for the group. `credential` is the device's leaf key in the group. */
+    async signDeviceProof(groupId, payload) {
+        return await this.inner.signDeviceProof(groupId, payload);
+    }
+    /** Whether `signature` over the device proof `payload` was made by the device whose leaf key is
+     * `credential`, a leaf of `username` in the group's current roster. */
+    async verifyDeviceProof(groupId, username, credential, payload, signature) {
+        return await this.inner.verifyDeviceProof(groupId, username, credential, payload, signature);
     }
     async exportGroupMeetingKey(groupId) {
         return await this.inner.exportGroupMeetingKey(groupId);

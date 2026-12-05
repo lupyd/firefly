@@ -23,6 +23,7 @@ import {
   RawFavouriteMessage,
   RawFavoriteMessage,
   RawSearchResultItem,
+  DeviceProof,
 } from 'firefly-client-node';
 
 export type {
@@ -41,9 +42,16 @@ export type {
   RawFavouriteMessage,
   RawFavoriteMessage,
   RawSearchResultItem,
+  DeviceProof,
 };
 
-export { UserPermission, DEFAULT_GROUP_PERMISSIONS } from 'firefly-client-node';
+export {
+  UserPermission,
+  DEFAULT_GROUP_PERMISSIONS,
+  MESSAGE_TYPE_AGENT_CARD,
+  CHANNEL_TYPE_WORKFLOW,
+  DEVICE_PROOF_PREFIX,
+} from 'firefly-client-node';
 
 const GroupMessageInner = protos.GroupMessageInner;
 const UserMessageInner = protos.UserMessageInner;
@@ -296,6 +304,24 @@ export class FireflyClient {
     }
     const bytes = await this.client.getGroupExtension(groupId);
     return protos.FireflyGroupExtension.decode(new Uint8Array(bytes));
+  }
+
+  // Signs a device proof payload (it must start with "gopala-monitor-v1\n") with this device's MLS
+  // signature key for the group; `credential` is the device's leaf key in the group
+  async signDeviceProof(groupId: number, payload: Uint8Array): Promise<DeviceProof> {
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
+    return await this.client.signDeviceProof(groupId, payload);
+  }
+
+  // Whether `signature` over the device proof `payload` was made by the device whose leaf key is
+  // `credential`, a leaf of `username` in the group's current roster
+  async verifyDeviceProof(groupId: number, username: string, credential: Uint8Array, payload: Uint8Array, signature: Uint8Array): Promise<boolean> {
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
+    return await this.client.verifyDeviceProof(groupId, username, credential, payload, signature);
   }
 
   // Members of a group with their resolved group-level permissions

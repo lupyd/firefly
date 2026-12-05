@@ -157,9 +157,17 @@ pub enum UserPermission {
 pub const DEFAULT_GROUP_PERMISSIONS: u32 = UserPermission::SeeMessage as u32
     | UserPermission::AddMessage as u32;
 
+/// Kinds of group channel (`FireflyGroupChannel.type`). The rules accept any value, so a client
+/// should treat a kind it doesn't know as a text channel.
+pub const CHANNEL_TYPE_TEXT: u32 = 1;
+pub const CHANNEL_TYPE_VOICE: u32 = 2;
+/// Messages work as in a text channel; agents post their cards in it (`MESSAGE_TYPE_AGENT_CARD`)
+/// and their work streams from the hosts the cards name.
+pub const CHANNEL_TYPE_WORKFLOW: u32 = 3;
+
 /// Channel type bit of a private channel: its messages are in an MLS group of its own (a child
 /// group, tied to this one by the server), so only the members of that group can read them. The
-/// low bits keep the kind of channel (1 text, 2 voice). Only the group owner creates private
+/// low bits keep the kind of channel (`CHANNEL_TYPE_*`). Only the group owner creates private
 /// channels and decides who is in them.
 pub const PRIVATE_CHANNEL_FLAG: u32 = 0x10;
 

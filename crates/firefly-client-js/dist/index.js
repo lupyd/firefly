@@ -36,7 +36,7 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.protos = exports.FireflyClientNode = exports.initLogger = exports.FireflyBot = exports.FireflyClient = exports.SignInRequiredError = exports.EXIT_SIGN_IN_REQUIRED = exports.DEFAULT_GROUP_PERMISSIONS = exports.UserPermission = void 0;
+exports.protos = exports.FireflyClientNode = exports.initLogger = exports.FireflyBot = exports.FireflyClient = exports.SignInRequiredError = exports.EXIT_SIGN_IN_REQUIRED = exports.DEVICE_PROOF_PREFIX = exports.CHANNEL_TYPE_WORKFLOW = exports.MESSAGE_TYPE_AGENT_CARD = exports.DEFAULT_GROUP_PERMISSIONS = exports.UserPermission = void 0;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const http = __importStar(require("http"));
@@ -49,6 +49,9 @@ Object.defineProperty(exports, "initLogger", { enumerable: true, get: function (
 var firefly_client_node_2 = require("firefly-client-node");
 Object.defineProperty(exports, "UserPermission", { enumerable: true, get: function () { return firefly_client_node_2.UserPermission; } });
 Object.defineProperty(exports, "DEFAULT_GROUP_PERMISSIONS", { enumerable: true, get: function () { return firefly_client_node_2.DEFAULT_GROUP_PERMISSIONS; } });
+Object.defineProperty(exports, "MESSAGE_TYPE_AGENT_CARD", { enumerable: true, get: function () { return firefly_client_node_2.MESSAGE_TYPE_AGENT_CARD; } });
+Object.defineProperty(exports, "CHANNEL_TYPE_WORKFLOW", { enumerable: true, get: function () { return firefly_client_node_2.CHANNEL_TYPE_WORKFLOW; } });
+Object.defineProperty(exports, "DEVICE_PROOF_PREFIX", { enumerable: true, get: function () { return firefly_client_node_2.DEVICE_PROOF_PREFIX; } });
 const GroupMessageInner = firefly_client_node_1.protos.GroupMessageInner;
 const UserMessageInner = firefly_client_node_1.protos.UserMessageInner;
 // PKCE utilities
@@ -197,6 +200,22 @@ class FireflyClient {
         }
         const bytes = await this.client.getGroupExtension(groupId);
         return firefly_client_node_1.protos.FireflyGroupExtension.decode(new Uint8Array(bytes));
+    }
+    // Signs a device proof payload (it must start with "gopala-monitor-v1\n") with this device's MLS
+    // signature key for the group; `credential` is the device's leaf key in the group
+    async signDeviceProof(groupId, payload) {
+        if (!this.client) {
+            throw new Error('Client not initialized');
+        }
+        return await this.client.signDeviceProof(groupId, payload);
+    }
+    // Whether `signature` over the device proof `payload` was made by the device whose leaf key is
+    // `credential`, a leaf of `username` in the group's current roster
+    async verifyDeviceProof(groupId, username, credential, payload, signature) {
+        if (!this.client) {
+            throw new Error('Client not initialized');
+        }
+        return await this.client.verifyDeviceProof(groupId, username, credential, payload, signature);
     }
     // Members of a group with their resolved group-level permissions
     async getGroupMembers(groupId) {
