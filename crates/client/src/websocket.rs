@@ -1217,6 +1217,14 @@ impl FireflyWsClient {
                         get_current_timestamp_millis_since_epoch(),
                         std::sync::atomic::Ordering::Relaxed,
                     );
+                    // A registered device leaves the setup loop above even when setup failed (the
+                    // server unreachable, the database busy): finish it before connecting, or the
+                    // client never initializes (`connect` needs the group client setup creates).
+                    if !self.fully_initialized.load(std::sync::atomic::Ordering::Relaxed) {
+                        if let Err(err) = self.check_setup().await {
+                            log::error!("failed to check setup: {err:#}");
+                        }
+                    }
                     let started = get_current_timestamp_millis_since_epoch();
                     let result = self.connect().await;
                     let lived_ms = get_current_timestamp_millis_since_epoch().saturating_sub(started);

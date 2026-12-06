@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use firefly_client::callbacks::FireflyWsClientCallback;
 use firefly_client::db::{group_messages::GroupMessage, messages::UserMessage};
-use firefly_client::websocket::FireflyWsClient;
+use firefly_client::websocket::{ConnectionState, FfiFireflyWsClient, FireflyWsClient};
 use firefly_protos::{deserialize_proto, firefly};
 use std::sync::Arc;
 use std::time::Duration;
@@ -450,6 +450,78 @@ async fn test_key_package_exhaustion_and_restart_cleanup_with_real_client() {
     // Cleanup
     alice_client2.dispose().await;
     bob_client.dispose().await;
+    cleanup_dir(&test_dir);
+}
+
+async fn ffi_client(name: &str, db: &str, base_url: &str, ws_url: &str) -> FfiFireflyWsClient {
+    let (message_tx, _) = mpsc::channel(100);
+    let (group_message_tx, _) = mpsc::channel(100);
+    let callbacks = TestCallbacks { name: name.into(), token: name.into(), message_tx, group_message_tx };
+    FfiFireflyWsClient::create(base_url.into(), ws_url.into(), 1000, Box::new(callbacks), db.into(), 5000)
+        .await
+        .expect("create client")
+}
+
+fn initialize(client: &FfiFireflyWsClient) {
+    let client = client.clone();
+    tokio::spawn(async move {
+        let _ = client.initialize_with_retrying().await;
+    });
+}
+
+async fn initialized_within(client: &FfiFireflyWsClient, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    while tokio::time::Instant::now() < deadline {
+        if client.is_initialized() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    client.is_initialized()
+}
+
+/// A restarted client whose setup fails although its device is registered (here another
+/// connection holds the database's write lock past the busy timeout) sets up again once it can,
+/// instead of connecting without the group client forever.
+#[tokio::test]
+async fn test_restart_retries_setup_after_it_failed() {
+    let (base_url, ws_url) = match setup_server().await {
+        Some(urls) => urls,
+        None => return,
+    };
+    let test_run_id = rand::random::<u32>();
+    let test_dir = format!("/tmp/firefly/busy_{}", test_run_id);
+    let _ = std::fs::create_dir_all(&test_dir);
+    let name = format!("carol_busy_{}", test_run_id);
+    let db = format!("{}/carol.db", test_dir);
+
+    let first = ffi_client(&name, &db, &base_url, &ws_url).await;
+    initialize(&first);
+    assert!(initialized_within(&first, Duration::from_secs(30)).await, "first client did not initialize");
+    first.dispose().await;
+    drop(first);
+
+    let second = ffi_client(&name, &db, &base_url, &ws_url).await;
+    let locker = firefly_client::db::setup_pool(&format!("sqlite://file:{db}?mode=rwc"), 1).await.expect("open db");
+    let lock = locker.begin_with("BEGIN IMMEDIATE").await.expect("lock db");
+    initialize(&second);
+    // Setup's first write waits out the busy timeout and fails.
+    let mut setup_ended = false;
+    for _ in 0..60 {
+        if !matches!(second.get_connection_state(), ConnectionState::Disconnected | ConnectionState::CheckingSetup) {
+            setup_ended = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(setup_ended, "setup did not give up while the database was locked");
+    assert!(!second.is_initialized());
+
+    lock.rollback().await.expect("unlock db");
+    locker.close().await;
+    assert!(initialized_within(&second, Duration::from_secs(30)).await, "setup was not retried after it failed");
+
+    second.dispose().await;
     cleanup_dir(&test_dir);
 }
 
