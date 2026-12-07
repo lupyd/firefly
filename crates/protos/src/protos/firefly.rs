@@ -655,6 +655,7 @@ pub struct GroupMessage<'a> {
     pub groupId: u64,
     pub message: Cow<'a, [u8]>,
     pub epoch: u32,
+    pub hashValue: u64,
 }
 
 impl<'a> MessageRead<'a> for GroupMessage<'a> {
@@ -666,6 +667,7 @@ impl<'a> MessageRead<'a> for GroupMessage<'a> {
                 Ok(16) => msg.groupId = r.read_uint64(bytes)?,
                 Ok(26) => msg.message = r.read_bytes(bytes).map(Cow::Borrowed)?,
                 Ok(32) => msg.epoch = r.read_uint32(bytes)?,
+                Ok(41) => msg.hashValue = r.read_fixed64(bytes)?,
                 Ok(t) => { r.read_unknown(bytes, t)?; }
                 Err(e) => return Err(e),
             }
@@ -681,6 +683,7 @@ impl<'a> MessageWrite for GroupMessage<'a> {
         + if self.groupId == 0u64 { 0 } else { 1 + sizeof_varint(*(&self.groupId) as u64) }
         + if self.message == Cow::Borrowed(b"") { 0 } else { 1 + sizeof_len((&self.message).len()) }
         + if self.epoch == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.epoch) as u64) }
+        + if self.hashValue == 0u64 { 0 } else { 1 + 8 }
     }
 
     fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
@@ -688,6 +691,7 @@ impl<'a> MessageWrite for GroupMessage<'a> {
         if self.groupId != 0u64 { w.write_with_tag(16, |w| w.write_uint64(*&self.groupId))?; }
         if self.message != Cow::Borrowed(b"") { w.write_with_tag(26, |w| w.write_bytes(&**&self.message))?; }
         if self.epoch != 0u32 { w.write_with_tag(32, |w| w.write_uint32(*&self.epoch))?; }
+        if self.hashValue != 0u64 { w.write_with_tag(41, |w| w.write_fixed64(*&self.hashValue))?; }
         Ok(())
     }
 }
@@ -1144,6 +1148,374 @@ impl MessageWrite for GroupCommitSyncRequest {
     fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
         if self.group_id != 0u64 { w.write_with_tag(8, |w| w.write_uint64(*&self.group_id))?; }
         if self.epoch != 0u32 { w.write_with_tag(16, |w| w.write_uint32(*&self.epoch))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportItem<'a> {
+    pub message_id: u64,
+    pub content: Cow<'a, [u8]>,
+}
+
+impl<'a> MessageRead<'a> for MessageReportItem<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(9) => msg.message_id = r.read_fixed64(bytes)?,
+                Ok(18) => msg.content = r.read_bytes(bytes).map(Cow::Borrowed)?,
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReportItem<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + if self.message_id == 0u64 { 0 } else { 1 + 8 }
+        + if self.content == Cow::Borrowed(b"") { 0 } else { 1 + sizeof_len((&self.content).len()) }
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        if self.message_id != 0u64 { w.write_with_tag(9, |w| w.write_fixed64(*&self.message_id))?; }
+        if self.content != Cow::Borrowed(b"") { w.write_with_tag(18, |w| w.write_bytes(&**&self.content))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReport<'a> {
+    pub kind: u32,
+    pub group_id: u64,
+    pub reported_username: Cow<'a, str>,
+    pub reported: Option<firefly::MessageReportItem<'a>>,
+    pub context: Vec<firefly::MessageReportItem<'a>>,
+    pub reason: u32,
+    pub comment: Cow<'a, str>,
+}
+
+impl<'a> MessageRead<'a> for MessageReport<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(8) => msg.kind = r.read_uint32(bytes)?,
+                Ok(16) => msg.group_id = r.read_uint64(bytes)?,
+                Ok(26) => msg.reported_username = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(34) => msg.reported = Some(r.read_message::<firefly::MessageReportItem>(bytes)?),
+                Ok(42) => msg.context.push(r.read_message::<firefly::MessageReportItem>(bytes)?),
+                Ok(48) => msg.reason = r.read_uint32(bytes)?,
+                Ok(58) => msg.comment = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReport<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + if self.kind == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.kind) as u64) }
+        + if self.group_id == 0u64 { 0 } else { 1 + sizeof_varint(*(&self.group_id) as u64) }
+        + if self.reported_username == "" { 0 } else { 1 + sizeof_len((&self.reported_username).len()) }
+        + self.reported.as_ref().map_or(0, |m| 1 + sizeof_len((m).get_size()))
+        + self.context.iter().map(|s| 1 + sizeof_len((s).get_size())).sum::<usize>()
+        + if self.reason == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.reason) as u64) }
+        + if self.comment == "" { 0 } else { 1 + sizeof_len((&self.comment).len()) }
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        if self.kind != 0u32 { w.write_with_tag(8, |w| w.write_uint32(*&self.kind))?; }
+        if self.group_id != 0u64 { w.write_with_tag(16, |w| w.write_uint64(*&self.group_id))?; }
+        if self.reported_username != "" { w.write_with_tag(26, |w| w.write_string(&**&self.reported_username))?; }
+        if let Some(ref s) = self.reported { w.write_with_tag(34, |w| w.write_message(s))?; }
+        for s in &self.context { w.write_with_tag(42, |w| w.write_message(s))?; }
+        if self.reason != 0u32 { w.write_with_tag(48, |w| w.write_uint32(*&self.reason))?; }
+        if self.comment != "" { w.write_with_tag(58, |w| w.write_string(&**&self.comment))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportAccepted {
+    pub report_id: u64,
+    pub proof: u32,
+}
+
+impl<'a> MessageRead<'a> for MessageReportAccepted {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(9) => msg.report_id = r.read_fixed64(bytes)?,
+                Ok(16) => msg.proof = r.read_uint32(bytes)?,
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl MessageWrite for MessageReportAccepted {
+    fn get_size(&self) -> usize {
+        0
+        + if self.report_id == 0u64 { 0 } else { 1 + 8 }
+        + if self.proof == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.proof) as u64) }
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        if self.report_id != 0u64 { w.write_with_tag(9, |w| w.write_fixed64(*&self.report_id))?; }
+        if self.proof != 0u32 { w.write_with_tag(16, |w| w.write_uint32(*&self.proof))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportContextRecord<'a> {
+    pub message_id: u64,
+    pub sender: Cow<'a, str>,
+    pub content: Cow<'a, [u8]>,
+    pub proof: u32,
+}
+
+impl<'a> MessageRead<'a> for MessageReportContextRecord<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(9) => msg.message_id = r.read_fixed64(bytes)?,
+                Ok(18) => msg.sender = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(26) => msg.content = r.read_bytes(bytes).map(Cow::Borrowed)?,
+                Ok(32) => msg.proof = r.read_uint32(bytes)?,
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReportContextRecord<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + if self.message_id == 0u64 { 0 } else { 1 + 8 }
+        + if self.sender == "" { 0 } else { 1 + sizeof_len((&self.sender).len()) }
+        + if self.content == Cow::Borrowed(b"") { 0 } else { 1 + sizeof_len((&self.content).len()) }
+        + if self.proof == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.proof) as u64) }
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        if self.message_id != 0u64 { w.write_with_tag(9, |w| w.write_fixed64(*&self.message_id))?; }
+        if self.sender != "" { w.write_with_tag(18, |w| w.write_string(&**&self.sender))?; }
+        if self.content != Cow::Borrowed(b"") { w.write_with_tag(26, |w| w.write_bytes(&**&self.content))?; }
+        if self.proof != 0u32 { w.write_with_tag(32, |w| w.write_uint32(*&self.proof))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportContextRecords<'a> {
+    pub items: Vec<firefly::MessageReportContextRecord<'a>>,
+}
+
+impl<'a> MessageRead<'a> for MessageReportContextRecords<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(10) => msg.items.push(r.read_message::<firefly::MessageReportContextRecord>(bytes)?),
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReportContextRecords<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + self.items.iter().map(|s| 1 + sizeof_len((s).get_size())).sum::<usize>()
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        for s in &self.items { w.write_with_tag(10, |w| w.write_message(s))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportRecord<'a> {
+    pub id: u64,
+    pub reporter: Cow<'a, str>,
+    pub reported: Cow<'a, str>,
+    pub kind: u32,
+    pub group_id: u64,
+    pub message_id: u64,
+    pub content: Cow<'a, [u8]>,
+    pub context: Vec<firefly::MessageReportContextRecord<'a>>,
+    pub proof: u32,
+    pub reason: u32,
+    pub comment: Cow<'a, str>,
+    pub status: u32,
+    pub created_at: u64,
+    pub reviewed_by: Cow<'a, str>,
+    pub resolution_note: Cow<'a, str>,
+}
+
+impl<'a> MessageRead<'a> for MessageReportRecord<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(9) => msg.id = r.read_fixed64(bytes)?,
+                Ok(18) => msg.reporter = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(26) => msg.reported = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(32) => msg.kind = r.read_uint32(bytes)?,
+                Ok(40) => msg.group_id = r.read_uint64(bytes)?,
+                Ok(49) => msg.message_id = r.read_fixed64(bytes)?,
+                Ok(58) => msg.content = r.read_bytes(bytes).map(Cow::Borrowed)?,
+                Ok(66) => msg.context.push(r.read_message::<firefly::MessageReportContextRecord>(bytes)?),
+                Ok(72) => msg.proof = r.read_uint32(bytes)?,
+                Ok(80) => msg.reason = r.read_uint32(bytes)?,
+                Ok(90) => msg.comment = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(96) => msg.status = r.read_uint32(bytes)?,
+                Ok(104) => msg.created_at = r.read_uint64(bytes)?,
+                Ok(114) => msg.reviewed_by = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(122) => msg.resolution_note = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReportRecord<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + if self.id == 0u64 { 0 } else { 1 + 8 }
+        + if self.reporter == "" { 0 } else { 1 + sizeof_len((&self.reporter).len()) }
+        + if self.reported == "" { 0 } else { 1 + sizeof_len((&self.reported).len()) }
+        + if self.kind == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.kind) as u64) }
+        + if self.group_id == 0u64 { 0 } else { 1 + sizeof_varint(*(&self.group_id) as u64) }
+        + if self.message_id == 0u64 { 0 } else { 1 + 8 }
+        + if self.content == Cow::Borrowed(b"") { 0 } else { 1 + sizeof_len((&self.content).len()) }
+        + self.context.iter().map(|s| 1 + sizeof_len((s).get_size())).sum::<usize>()
+        + if self.proof == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.proof) as u64) }
+        + if self.reason == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.reason) as u64) }
+        + if self.comment == "" { 0 } else { 1 + sizeof_len((&self.comment).len()) }
+        + if self.status == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.status) as u64) }
+        + if self.created_at == 0u64 { 0 } else { 1 + sizeof_varint(*(&self.created_at) as u64) }
+        + if self.reviewed_by == "" { 0 } else { 1 + sizeof_len((&self.reviewed_by).len()) }
+        + if self.resolution_note == "" { 0 } else { 1 + sizeof_len((&self.resolution_note).len()) }
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        if self.id != 0u64 { w.write_with_tag(9, |w| w.write_fixed64(*&self.id))?; }
+        if self.reporter != "" { w.write_with_tag(18, |w| w.write_string(&**&self.reporter))?; }
+        if self.reported != "" { w.write_with_tag(26, |w| w.write_string(&**&self.reported))?; }
+        if self.kind != 0u32 { w.write_with_tag(32, |w| w.write_uint32(*&self.kind))?; }
+        if self.group_id != 0u64 { w.write_with_tag(40, |w| w.write_uint64(*&self.group_id))?; }
+        if self.message_id != 0u64 { w.write_with_tag(49, |w| w.write_fixed64(*&self.message_id))?; }
+        if self.content != Cow::Borrowed(b"") { w.write_with_tag(58, |w| w.write_bytes(&**&self.content))?; }
+        for s in &self.context { w.write_with_tag(66, |w| w.write_message(s))?; }
+        if self.proof != 0u32 { w.write_with_tag(72, |w| w.write_uint32(*&self.proof))?; }
+        if self.reason != 0u32 { w.write_with_tag(80, |w| w.write_uint32(*&self.reason))?; }
+        if self.comment != "" { w.write_with_tag(90, |w| w.write_string(&**&self.comment))?; }
+        if self.status != 0u32 { w.write_with_tag(96, |w| w.write_uint32(*&self.status))?; }
+        if self.created_at != 0u64 { w.write_with_tag(104, |w| w.write_uint64(*&self.created_at))?; }
+        if self.reviewed_by != "" { w.write_with_tag(114, |w| w.write_string(&**&self.reviewed_by))?; }
+        if self.resolution_note != "" { w.write_with_tag(122, |w| w.write_string(&**&self.resolution_note))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportRecords<'a> {
+    pub reports: Vec<firefly::MessageReportRecord<'a>>,
+}
+
+impl<'a> MessageRead<'a> for MessageReportRecords<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(10) => msg.reports.push(r.read_message::<firefly::MessageReportRecord>(bytes)?),
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReportRecords<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + self.reports.iter().map(|s| 1 + sizeof_len((s).get_size())).sum::<usize>()
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        for s in &self.reports { w.write_with_tag(10, |w| w.write_message(s))?; }
+        Ok(())
+    }
+}
+
+#[allow(clippy::derive_partial_eq_without_eq)]
+#[derive(Debug, Default, PartialEq, Clone)]
+pub struct MessageReportResolution<'a> {
+    pub report_id: u64,
+    pub status: u32,
+    pub reviewed_by: Cow<'a, str>,
+    pub note: Cow<'a, str>,
+}
+
+impl<'a> MessageRead<'a> for MessageReportResolution<'a> {
+    fn from_reader(r: &mut BytesReader, bytes: &'a [u8]) -> Result<Self> {
+        let mut msg = Self::default();
+        while !r.is_eof() {
+            match r.next_tag(bytes) {
+                Ok(9) => msg.report_id = r.read_fixed64(bytes)?,
+                Ok(16) => msg.status = r.read_uint32(bytes)?,
+                Ok(26) => msg.reviewed_by = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(34) => msg.note = r.read_string(bytes).map(Cow::Borrowed)?,
+                Ok(t) => { r.read_unknown(bytes, t)?; }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(msg)
+    }
+}
+
+impl<'a> MessageWrite for MessageReportResolution<'a> {
+    fn get_size(&self) -> usize {
+        0
+        + if self.report_id == 0u64 { 0 } else { 1 + 8 }
+        + if self.status == 0u32 { 0 } else { 1 + sizeof_varint(*(&self.status) as u64) }
+        + if self.reviewed_by == "" { 0 } else { 1 + sizeof_len((&self.reviewed_by).len()) }
+        + if self.note == "" { 0 } else { 1 + sizeof_len((&self.note).len()) }
+    }
+
+    fn write_message<W: WriterBackend>(&self, w: &mut Writer<W>) -> Result<()> {
+        if self.report_id != 0u64 { w.write_with_tag(9, |w| w.write_fixed64(*&self.report_id))?; }
+        if self.status != 0u32 { w.write_with_tag(16, |w| w.write_uint32(*&self.status))?; }
+        if self.reviewed_by != "" { w.write_with_tag(26, |w| w.write_string(&**&self.reviewed_by))?; }
+        if self.note != "" { w.write_with_tag(34, |w| w.write_string(&**&self.note))?; }
         Ok(())
     }
 }
