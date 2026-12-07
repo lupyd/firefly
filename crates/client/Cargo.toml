@@ -42,7 +42,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 mls-rs = { workspace = true }
 zeroize = { workspace = true }
-twox-hash = "2.1.2"
 hex = "0.4.3"
 sha2.workspace = true
 zstd = "0.14.0"
