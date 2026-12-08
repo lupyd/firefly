@@ -3977,7 +3977,13 @@ impl FireflyWsClient {
             .context("firefly_mls_client is not initialized")?;
 
         let group_info = self.group_info_store.get(groupId).await?;
-        let payload = serialize_proto(&message)?;
+        let mut payload = serialize_proto(&message)?.to_vec();
+        // The hash goes to the server in the clear, so the plaintext it covers must not be
+        // guessable ("ok", "yes"): a random salt, as field 15 that every reader skips (direct
+        // messages have UserMessageInner.nonce for this).
+        payload.push(GROUP_MESSAGE_SALT_TAG);
+        payload.extend_from_slice(&rng().next_u64().to_le_bytes());
+        let payload = Bytes::from(payload);
         // Members check what they decrypt against it, and the server checks reports against it.
         let hash_value = firefly_protos::message_hash(&payload);
 
@@ -6469,6 +6475,10 @@ async fn on_group_commit_withdrawn(
     callbacks.on_group_updated(group_id).await;
     Ok(())
 }
+
+/// Field 15 of GroupMessageInner, wire type fixed64: the random salt senders append to what they
+/// encrypt (see `upload_group_message`); reserved in message.proto, skipped by every reader.
+const GROUP_MESSAGE_SALT_TAG: u8 = (15 << 3) | 1;
 
 async fn on_group_message(
     msg: &firefly::GroupMessage<'_>,
@@ -9119,5 +9129,38 @@ mod test_hook_tests {
         for name in ["FIREFLY_WT_INSECURE", "FIREFLY_WT_CERT_SHA256", "WT_HOST"] {
             assert_eq!(super::test_hook_env(name), None, "{name} must not be read in release builds");
         }
+    }
+}
+
+#[cfg(test)]
+mod group_message_salt_tests {
+    use super::*;
+
+    /// The salt upload_group_message appends is skipped by readers, and two sends of the same
+    /// message hash differently.
+    #[test]
+    fn salted_group_message_decodes_and_hashes_apart() {
+        let inner = firefly::GroupMessageInner {
+            channelId: 7,
+            message_type: 0,
+            message: firefly::mod_GroupMessageInner::OneOfmessage::messagePayload(firefly::MessagePayload {
+                text: "ok".into(),
+                ..Default::default()
+            }),
+        };
+        let salted = |salt: u64| {
+            let mut bytes = serialize_proto(&inner).unwrap().to_vec();
+            bytes.push(GROUP_MESSAGE_SALT_TAG);
+            bytes.extend_from_slice(&salt.to_le_bytes());
+            bytes
+        };
+        let (a, b) = (salted(1), salted(2));
+        let decoded = deserialize_proto::<firefly::GroupMessageInner>(&a).unwrap();
+        assert_eq!(decoded.channelId, 7);
+        match decoded.message {
+            firefly::mod_GroupMessageInner::OneOfmessage::messagePayload(p) => assert_eq!(p.text, "ok"),
+            _ => panic!("payload lost"),
+        }
+        assert_ne!(firefly_protos::message_hash(&a), firefly_protos::message_hash(&b));
     }
 }

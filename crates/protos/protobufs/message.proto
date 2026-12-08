@@ -660,6 +660,10 @@ message GroupPinSnapshot {
 }
 
 message GroupMessageInner {
+  // 15: a random fixed64 salt senders append to the serialized message before encrypting it, so
+  // the GroupMessage.hashValue the server sees can't be matched against guessed plaintexts.
+  // Not decoded (readers skip it); never reuse the number.
+  reserved 15;
   uint32 channelId = 1;
   oneof message {
     MessagePayload messagePayload = 2;
