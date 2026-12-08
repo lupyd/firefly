@@ -10,6 +10,7 @@ name = "firefly_protos"
 [dependencies]
 bytes = { workspace = true }
 quick-protobuf = { workspace = true }
+twox-hash = "2.1.2"
 
 [build-dependencies]
 pb-rs = "0.10.0"

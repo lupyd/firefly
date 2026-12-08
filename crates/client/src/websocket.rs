@@ -2396,7 +2396,7 @@ impl FireflyWsClient {
             return Err(anyhow::anyhow!("self.addressId not set"));
         }
 
-        let hashValue = twox_hash::XxHash3_64::oneshot(&payload);
+        let hashValue = firefly_protos::message_hash(&payload);
         let cipher = self
             .key_stores
             .encrypt(address, payload)
@@ -3978,6 +3978,8 @@ impl FireflyWsClient {
 
         let group_info = self.group_info_store.get(groupId).await?;
         let payload = serialize_proto(&message)?;
+        // Members check what they decrypt against it, and the server checks reports against it.
+        let hash_value = firefly_protos::message_hash(&payload);
 
         let mut stale_epoch_retries = 0;
         let uploaded_group_message = loop {
@@ -4001,6 +4003,7 @@ impl FireflyWsClient {
                 groupId,
                 message: encrypted.into(),
                 epoch: current_epoch,
+                hashValue: hash_value,
             };
 
             let bytes = self
@@ -4042,6 +4045,7 @@ impl FireflyWsClient {
                 groupId,
                 message: Default::default(),
                 epoch: uploaded_group_message.epoch,
+                hashValue: hash_value,
             };
         };
 
@@ -5315,6 +5319,30 @@ impl FireflyWsClient {
         Ok(())
     }
 
+    /// Reports a message this device received to the server's moderators (see `message_reports`).
+    /// Received direct messages are kept by the app (`on_message`), so `direct_messages` is the
+    /// store the app keeps them in; group messages come from this client's own store.
+    pub async fn report_message(
+        &self,
+        request: &crate::message_reports::MessageReportRequest,
+        direct_messages: &MessagesStore,
+    ) -> anyhow::Result<crate::message_reports::MessageReportOutcome> {
+        let token = self
+            .callbacks
+            .get_access_token()
+            .await
+            .context("token not found")?;
+        crate::message_reports::report_message(
+            &self.firefly_base_url,
+            &token,
+            self.callbacks.name(),
+            direct_messages,
+            &self.group_messages_store,
+            request,
+        )
+        .await
+    }
+
     /// Carries out the leave requests the server holds for this user's groups (members who left
     /// while no one who may remove them was online).
     async fn process_pending_group_leaves(&self, token: &str) -> anyhow::Result<()> {
@@ -6563,6 +6591,18 @@ async fn on_group_message(
     let epoch = group.epoch().await as u32;
     match message {
         crate::group::FireflyMlsReceivedMessage::Message(encrypted_group_message) => {
+            // The sender's hash (0 from older clients) must match what it encrypted. A message
+            // whose hash doesn't could never be verified if reported, so it is never shown.
+            if msg.hashValue != 0
+                && firefly_protos::message_hash(&encrypted_group_message.message) != msg.hashValue
+            {
+                log::warn!(
+                    "group {} message {} from {}: hash does not match its content, dropping it",
+                    groupId, msg.id, encrypted_group_message.sender
+                );
+                group_message_store.update_cursor(msg.id, groupId, epoch).await?;
+                return Ok(());
+            }
             let inner = deserialize_proto::<firefly::GroupMessageInner>(&encrypted_group_message.message).ok();
             // Pin/history features were not released. Legacy per-message pin
             // controls must not bypass the authoritative 50-record snapshot cap.
@@ -6723,6 +6763,28 @@ async fn on_group_message(
     Ok(())
 }
 
+/// Tells the server which hash this device got for a direct message; the server marks the
+/// message verified when it equals the one the sender uploaded.
+async fn send_user_message_ack(sender: &Sender<Bytes>, msg: &firefly::UserMessage<'_>, hash_value: u64) {
+    let ack = firefly::ClientMessage {
+        message: firefly::mod_ClientMessage::OneOfmessage::verifiedUserMessage(
+            firefly::UserMessage {
+                id: msg.id,
+                toId: msg.toId,
+                fromId: msg.fromId,
+                hashValue: hash_value,
+                ..Default::default() // other fields are not important
+            },
+        ),
+    };
+    match serialize_proto(&ack) {
+        Ok(payload) => {
+            sender.send(payload).await.ok();
+        }
+        Err(err) => log::warn!("failed to serialize the ack for message {}: {}", msg.id, err),
+    }
+}
+
 async fn on_user_message(
     msg: &firefly::UserMessage<'_>,
     callbacks: &Arc<dyn FireflyWsClientCallback>,
@@ -6763,14 +6825,21 @@ async fn on_user_message(
         }
     };
 
-    let hash_value = twox_hash::XxHash3_64::oneshot(&decrypted);
+    let hash_value = firefly_protos::message_hash(&decrypted);
 
-    if hash_value != msg.hashValue {
+    // The sender's hash (0 from older clients and the server's offline copies before it kept
+    // them) must match what was decrypted. A message whose hash doesn't could never be verified
+    // if reported, so it is never shown; the ack tells the server it didn't match.
+    if msg.hashValue != 0 && hash_value != msg.hashValue {
         log::warn!(
-            "hash value mismatch: expected: {}, got: {}",
+            "message {} from {}: hash does not match its content (expected {}, got {}), dropping it",
+            msg.id,
+            msg.fromUsername,
             msg.hashValue,
             hash_value
         );
+        send_user_message_ack(&sender, msg, hash_value).await;
+        return Ok(());
     }
 
     let my_username = callbacks.name();
@@ -6955,20 +7024,7 @@ async fn on_user_message(
             .await;
     }
 
-    let ack = firefly::ClientMessage {
-        message: firefly::mod_ClientMessage::OneOfmessage::verifiedUserMessage(
-            firefly::UserMessage {
-                id: msg.id,
-                toId: msg.toId,
-                fromId: msg.fromId,
-                hashValue: hash_value,
-                ..Default::default() // other fields are not important
-            },
-        ),
-    };
-
-    let payload = serialize_proto(&ack)?;
-    sender.send(payload).await.ok();
+    send_user_message_ack(&sender, msg, hash_value).await;
 
     if msg.type_pb == 3 && !is_dummy {
         log::info!(
@@ -6996,7 +7052,7 @@ async fn on_user_message(
                     .await
                 {
                     Ok(cipher) => {
-                        let hash_value = twox_hash::XxHash3_64::oneshot(&dummy_bytes);
+                        let hash_value = firefly_protos::message_hash(&dummy_bytes);
 
                         let dummy_msg = firefly::UserMessage {
                             id: get_current_timestamp_microseconds_since_epoch(),
@@ -7762,6 +7818,7 @@ async fn on_server_message(
                     groupId: commit.groupId,
                     message: commit.commit,
                     epoch: commit.epoch,
+                    hashValue: 0,
                 };
                 if let Err(err) = on_group_message(
                     &msg,
@@ -8703,6 +8760,14 @@ impl FfiFireflyWsClient {
 
     pub async fn leave_group(&self, groupId: u64) -> anyhow::Result<()> {
         self.inner.leave_group(groupId).await
+    }
+
+    pub async fn report_message(
+        &self,
+        request: &crate::message_reports::MessageReportRequest,
+        direct_messages: &MessagesStore,
+    ) -> anyhow::Result<crate::message_reports::MessageReportOutcome> {
+        self.inner.report_message(request, direct_messages).await
     }
 
     pub async fn delete_group(&self, groupId: u64) -> anyhow::Result<()> {

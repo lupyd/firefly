@@ -1640,6 +1640,12 @@ impl FireflyClientNode {
                                     );
                                     if let Ok(decrypted) = ks_guard.decrypt(other_addr, um.text.to_vec(), um.type_pb as u8).await {
                                         signal_state.save(&ks_guard).await;
+                                        // A message whose hash doesn't match its content could never
+                                        // be verified if reported, so it is never shown (0: no hash).
+                                        if um.hashValue != 0 && firefly_protos::message_hash(&decrypted) != um.hashValue {
+                                            log::warn!("dropping user message {} from {}: hash does not match its content", um.id, um.fromUsername);
+                                            return;
+                                        }
                                         let message_type = deserialize_proto::<firefly::UserMessageInner>(&decrypted)
                                             .ok()
                                             .map(|inner| {
@@ -1673,6 +1679,10 @@ impl FireflyClientNode {
                                             }
                                             if let Ok(firefly_client::group::FireflyMlsReceivedMessage::Message(decrypted)) = processed {
                                                 let _ = group.save().await;
+                                                if gm.hashValue != 0 && firefly_protos::message_hash(&decrypted.message) != gm.hashValue {
+                                                    log::warn!("dropping group {} message {}: hash does not match its content", gm.groupId, gm.id);
+                                                    return;
+                                                }
                                                 let inner_opt = deserialize_proto::<firefly::GroupMessageInner>(&decrypted.message).ok();
                                                 let channel_id = inner_opt.as_ref().map(|inner| inner.channelId).unwrap_or(0);
                                                 let message_type = inner_opt.as_ref().map(|inner| {
@@ -1710,6 +1720,10 @@ impl FireflyClientNode {
                                                 }
                                                 if let Ok(firefly_client::group::FireflyMlsReceivedMessage::Message(decrypted)) = processed {
                                                     let _ = group.save().await;
+                                                    if gm.hashValue != 0 && firefly_protos::message_hash(&decrypted.message) != gm.hashValue {
+                                                        log::warn!("dropping group {} message {}: hash does not match its content", gm.groupId, gm.id);
+                                                        continue;
+                                                    }
                                                     let inner_opt = deserialize_proto::<firefly::GroupMessageInner>(&decrypted.message).ok();
                                                     let channel_id = inner_opt.as_ref().map(|inner| inner.channelId).unwrap_or(0);
                                                     let message_type = inner_opt.as_ref().map(|inner| {
@@ -2025,7 +2039,8 @@ impl FireflyClientNode {
                 text: encrypted.cipher_text.clone().into(),
                 type_pb: encrypted.ty as u32,
                 settings: 0,
-                hashValue: 0,
+                // So the recipient can check it and the server can verify it if it is reported.
+                hashValue: firefly_protos::message_hash(&payload),
                 fromUsername: callbacks.name().into(),
                 fromDeviceId: device_id as u32,
             };
@@ -2103,6 +2118,8 @@ impl FireflyClientNode {
                 groupId: gid,
                 message: encrypted.into(),
                 epoch: group.epoch().await as u32,
+                // So members can check it and the server can verify it if it is reported.
+                hashValue: firefly_protos::message_hash(&payload),
             };
 
             let req_id = next_request_id.fetch_add(1, Ordering::Relaxed);
@@ -2247,6 +2264,97 @@ impl FireflyClientNode {
             let gid = group_id as u64;
             let _ = group_info_store.delete(gid).await;
             Ok(JsValue::NULL)
+        })
+    }
+
+    /// Reports a received message to the server's moderators. `kind`: 0 direct, 1 group.
+    /// `other` is the other user of a direct chat (ignored for groups). `context_ids` are other
+    /// messages of the chat to include (at most 10 are sent). Resolves to `{ reportId, proof }`
+    /// (proof: 0 not checkable, 1 verified, 2 mismatch).
+    #[wasm_bindgen(js_name = reportMessage)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn report_message(
+        &self,
+        kind: u32,
+        other: String,
+        group_id: f64,
+        message_id: f64,
+        context_ids: Vec<f64>,
+        reason: u32,
+        comment: String,
+    ) -> js_sys::Promise {
+        let user_messages_store = self.user_messages_store.clone();
+        let group_messages_store = self.group_messages_store.clone();
+        let callbacks = self.callbacks.clone();
+        let token = self.token.lock().ok().and_then(|t| t.clone());
+        let base_url = self.firefly_base_url.clone();
+
+        future_to_promise(async move {
+            use firefly_client::message_reports::{self, MessageReportRequest, StoredMessage};
+            let to_js = |e: anyhow::Error| JsValue::from_str(&e.to_string());
+            let token = token.ok_or_else(|| JsValue::from_str("not signed in"))?;
+            let me = callbacks.name().to_string();
+            let request = MessageReportRequest {
+                kind,
+                other,
+                group_id: group_id as u64,
+                message_id: message_id as u64,
+                context_ids: context_ids.into_iter().map(|id| id as u64).collect(),
+                reason,
+                comment,
+            };
+            let ids = message_reports::validate(&request, &me).map_err(to_js)?;
+
+            // The stores page backwards from an id: the newest message before id + 1 is the one.
+            let mut wanted = Vec::with_capacity(ids.len() + 1);
+            wanted.push(request.message_id);
+            wanted.extend(ids);
+            let mut found = Vec::with_capacity(wanted.len());
+            for id in wanted {
+                let message = if kind == firefly_protos::MESSAGE_REPORT_KIND_GROUP {
+                    group_messages_store
+                        .get(request.group_id, id.saturating_add(1), 1)
+                        .await
+                        .map_err(to_js)?
+                        .into_iter()
+                        .find(|m| m.id == id)
+                        .map(|m| StoredMessage {
+                            id,
+                            sent_by_other: m.by != me,
+                            sender: m.by,
+                            content: m.message,
+                        })
+                } else {
+                    user_messages_store
+                        .get_last_messages_of(&request.other, id.saturating_add(1) as i64, 1)
+                        .await
+                        .map_err(to_js)?
+                        .into_iter()
+                        .find(|m| m.id == id)
+                        .map(|m| StoredMessage {
+                            id,
+                            sent_by_other: m.sent_by_other,
+                            sender: if m.sent_by_other { request.other.clone() } else { me.clone() },
+                            content: m.message,
+                        })
+                };
+                found.push(message);
+            }
+            let mut found = found.into_iter();
+            let reported = found
+                .next()
+                .flatten()
+                .ok_or_else(|| JsValue::from_str("this message is not on this device"))?;
+            let context: Vec<StoredMessage> = found.flatten().collect();
+
+            let outcome =
+                message_reports::send_report(&base_url, &token, &me, &request, reported, context)
+                    .await
+                    .map_err(to_js)?;
+            let result = js_sys::Object::new();
+            js_sys::Reflect::set(&result, &"reportId".into(), &JsValue::from_str(&outcome.report_id.to_string()))?;
+            js_sys::Reflect::set(&result, &"proof".into(), &JsValue::from(outcome.proof))?;
+            Ok(result.into())
         })
     }
 

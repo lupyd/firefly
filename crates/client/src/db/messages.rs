@@ -99,6 +99,26 @@ impl MessagesStore {
         Ok(messages)
     }
 
+    /// One message of the chat with `other`, as stored (the decrypted inner message bytes).
+    pub async fn get_user_message(&self, other: &str, id: u64) -> anyhow::Result<Option<UserMessage>> {
+        let row = crate::sql::query(
+            "SELECT other, message, sent_by_other, id, message_type FROM user_messages WHERE other = ? AND id = ?",
+        )
+        .bind(other)
+        .bind(id as i64)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let message_type: i64 = row.try_get("message_type").unwrap_or(0);
+        Ok(Some(UserMessage {
+            id: row.try_get("id")?,
+            other: row.try_get("other")?,
+            message: row.try_get("message")?,
+            sent_by_other: row.try_get("sent_by_other")?,
+            message_type: message_type as u32,
+        }))
+    }
+
     pub async fn get_pinned_messages_of(&self, other: &str) -> anyhow::Result<Vec<UserMessage>> {
         let rows = crate::sql::query(
             "SELECT other, message, sent_by_other, id, message_type FROM user_messages WHERE other = ? AND (message_type & 1) != 0 ORDER BY id ASC",

@@ -1320,7 +1320,6 @@ dependencies = [
  "sqlx",
  "tokio",
  "tokio-tungstenite",
- "twox-hash",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -1424,6 +1423,7 @@ dependencies = [
  "bytes",
  "pb-rs",
  "quick-protobuf",
+ "twox-hash",
 ]
 
 [[package]]

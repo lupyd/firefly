@@ -1323,6 +1323,8 @@ impl FireflyMlsGroup {
             groupId: self.group_id,
             message: commit.commit_message.to_bytes()?.into(),
             epoch: commit.commit_message.epoch().unwrap_or_default() as u32,
+            // Commits carry no application message to hash.
+            hashValue: 0,
         };
 
         let response = HTTP_CLIENT

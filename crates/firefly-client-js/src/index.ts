@@ -455,6 +455,36 @@ export class FireflyClient {
     return await this.client.createJoinLink(groupId, expiresInSeconds, maxUses);
   }
 
+  /**
+   * Report a received message to the server's moderators. The message (and the context
+   * messages, at most 10) are sent decrypted, as this device stored them; the server checks
+   * them against the hash the sender uploaded. `proof`: 0 not checkable, 1 verified, 2 mismatch.
+   */
+  async reportMessage(options: {
+    kind: 'direct' | 'group';
+    /** The other user of a direct chat. */
+    other?: string;
+    groupId?: number;
+    messageId: number;
+    contextIds?: number[];
+    /** MESSAGE_REPORT_REASON_* (0 other, 1 spam, 2 harassment, 3 hate, 4 violence, 5 sexual, 6 child safety, 7 scam, 8 self-harm). */
+    reason: number;
+    comment?: string;
+  }): Promise<{ reportId: string; proof: number }> {
+    if (!this.client) {
+      throw new Error('Client not initialized');
+    }
+    return await this.client.reportMessage(
+      options.kind === 'group' ? 1 : 0,
+      options.other ?? '',
+      options.groupId ?? 0,
+      options.messageId,
+      new Float64Array(options.contextIds ?? []),
+      options.reason,
+      options.comment ?? '',
+    );
+  }
+
   // Join group via link
   async joinViaLink(linkToken: string): Promise<void> {
     if (!this.client) {

@@ -77,6 +77,11 @@ message GroupMessage {
   uint64 groupId = 2;
   bytes message = 3;
   uint32 epoch = 4;
+  // firefly_protos::message_hash of the serialized GroupMessageInner, set by the sender before
+  // MLS encryption, the same as UserMessage.hashValue. Members drop a message whose decrypted
+  // bytes don't match it, and the server checks reported messages against it. 0 from older
+  // clients (and on commits): nothing to check.
+  fixed64 hashValue = 5;
 }
 
 message GroupKeyPackage {
@@ -155,6 +160,78 @@ message GroupCommitWithdrawn {
 message GroupCommitSyncRequest {
   uint64 group_id = 1;
   uint32 epoch = 2;
+}
+
+// One message in a report: its id and the decrypted bytes this device stored for it (the
+// serialized UserMessageInner or GroupMessageInner the sender hashed).
+message MessageReportItem {
+  fixed64 message_id = 1;
+  bytes content = 2;
+}
+
+// POST /message/report. A user reports a message they received, in a direct chat or a group.
+// The reporting device sends the decrypted message itself: it leaves end-to-end encryption so
+// moderators can read it. The server compares message_hash(content) with the hash the sender
+// uploaded with the message, so an edited report shows up as a mismatch (see MESSAGE_REPORT_*
+// in firefly-protos).
+message MessageReport {
+  uint32 kind = 1;                       // MESSAGE_REPORT_KIND_*
+  uint64 group_id = 2;                   // 0 for direct messages
+  // Direct messages: the other user in the chat. Groups: the sender this device saw, only used
+  // when the server no longer has the message (the server's record wins otherwise).
+  string reported_username = 3;
+  MessageReportItem reported = 4;
+  repeated MessageReportItem context = 5; // earlier messages in the chat, at most 10
+  uint32 reason = 6;                     // MESSAGE_REPORT_REASON_*
+  string comment = 7;
+}
+
+message MessageReportAccepted {
+  fixed64 report_id = 1;
+  uint32 proof = 2;                      // MESSAGE_REPORT_PROOF_*
+}
+
+// A context message as stored with a report, with the sender the server found for it.
+message MessageReportContextRecord {
+  fixed64 message_id = 1;
+  string sender = 2;
+  bytes content = 3;
+  uint32 proof = 4;
+}
+
+message MessageReportContextRecords {
+  repeated MessageReportContextRecord items = 1;
+}
+
+// GET /admin/messageReports (admin token only).
+message MessageReportRecord {
+  fixed64 id = 1;
+  string reporter = 2;
+  string reported = 3;
+  uint32 kind = 4;
+  uint64 group_id = 5;
+  fixed64 message_id = 6;
+  bytes content = 7;
+  repeated MessageReportContextRecord context = 8;
+  uint32 proof = 9;
+  uint32 reason = 10;
+  string comment = 11;
+  uint32 status = 12;                    // MESSAGE_REPORT_STATUS_*
+  uint64 created_at = 13;                // unix ms
+  string reviewed_by = 14;
+  string resolution_note = 15;
+}
+
+message MessageReportRecords {
+  repeated MessageReportRecord reports = 1;
+}
+
+// POST /admin/messageReports/resolve (admin token only).
+message MessageReportResolution {
+  fixed64 report_id = 1;
+  uint32 status = 2;                     // MESSAGE_REPORT_STATUS_ACTIONED or _DISMISSED
+  string reviewed_by = 3;
+  string note = 4;
 }
 
 message GroupReAddRequest {
