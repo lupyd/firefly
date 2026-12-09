@@ -523,6 +523,8 @@ message FireflyGroupMember {
 message FireflyGroupChannel {
   uint32 id = 1;
   string name = 2;
+  // 1 text, 2 voice, 3 workflow (a text channel where agents post their cards); 0x10 marks a
+  // private channel. Treat a kind you don't know as text.
   uint32 type = 3;
   repeated FireflyGroupRole roles = 4;
   fixed32 default_permissions = 5;
@@ -672,6 +674,7 @@ message GroupMessageInner {
     GroupSyncBundle syncBundle = 6;
     Reaction reaction = 7;
   }
+  // MESSAGE_TYPE_* bits (firefly-protos): 1 pinned, 2 hidden, 4 history keys, 8 agent card.
   uint32 message_type = 3;
 }
 message RequestGroupReAdds {

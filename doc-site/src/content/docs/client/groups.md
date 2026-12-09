@@ -32,6 +32,32 @@ await sendGroupMessage(client, 100, 1, "Hello General channel!");
 await sendGroupMessage(client, 100, 2, "Important announcement!");
 ```
 
+Each channel in the group extension has a kind (`FireflyGroupChannel.type`): `1` text, `2` voice,
+`3` workflow, with `0x10` added for a private channel. A workflow channel works like a text
+channel; agents post their cards in it as messages with the `MESSAGE_TYPE_AGENT_CARD` bit (`8`).
+The rules accept any kind, so treat one you don't know as text.
+
+---
+
+## Device Proofs
+
+A member's device can prove to someone else in the group which member's device it is, without
+sending any reusable token. It signs a payload with its MLS signature key for the group, and the
+other side checks the signature against that member's leaf in its own copy of the roster.
+
+```typescript
+// payload must start with "gopala-monitor-v1\n" (DEVICE_PROOF_PREFIX); anything else is refused
+const { credential, signature } = await client.signDeviceProof(groupId, payload);
+
+// true only if `credential` is a leaf of `username` in the current roster (live credential)
+// and the signature over `payload` verifies
+const ok = await client.verifyDeviceProof(groupId, username, credential, payload, signature);
+```
+
+Rust: `FfiFireflyWsClient::sign_device_proof(group_id, payload)` and
+`FfiFireflyWsClient::verify_device_proof(group_id, username, credential, payload, signature)`.
+The fixed prefix keeps the key from being used to sign anything MLS would accept.
+
 ---
 
 ## Handling Group Events

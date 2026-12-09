@@ -49,6 +49,12 @@ Queries the online presence status for all members of the specified group.
 ### `readUserMessagesUpto(other: string, uptoMessageId: bigint | number): Promise<void>`
 Sends a read receipt acknowledging that all messages up to `uptoMessageId` from `other` have been read.
 
+### `signDeviceProof(groupId: number, payload: Uint8Array): Promise<DeviceProof>`
+Signs `payload` with this device's MLS signature key for the group and returns `{ credential, signature }` (`credential` is the device's leaf key in the group). The payload must start with `DEVICE_PROOF_PREFIX` (`"gopala-monitor-v1\n"`); anything else is refused.
+
+### `verifyDeviceProof(groupId: number, username: string, credential: Uint8Array, payload: Uint8Array, signature: Uint8Array): Promise<boolean>`
+Whether `credential` is a leaf of `username` in the group's current roster, with a live credential, and `signature` over `payload` (with the device proof prefix) verifies with it.
+
 ---
 
 ## Next Steps

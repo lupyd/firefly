@@ -6,7 +6,7 @@ use std::{
 use anyhow::Context;
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use firefly_core::{
-    FireflyAuthTokenCallback, FireflyIdentity, FireflyMlsClient, FireflyMlsGroup,
+    DeviceProof, FireflyAuthTokenCallback, FireflyIdentity, FireflyMlsClient, FireflyMlsGroup,
     config::{UpdateRoleInChannelProposal, UpdateRoleProposal, UpdateUserProposal},
     extension::FireflyGroupExtensionWrapper,
 };
@@ -568,6 +568,18 @@ impl FfiMlsGroup {
     /// Replaces this device's leaf with `identity` (same member, a renewed credential).
     pub async fn update_leaf(&self, identity: &FireflyIdentity) -> anyhow::Result<u64> {
         self.group.update_leaf(identity).await
+    }
+
+    /// Signs a device proof payload (it must start with `firefly_core::DEVICE_PROOF_PREFIX`)
+    /// with this device's MLS signature key, `identity`'s.
+    pub async fn sign_device_proof(&self, identity: &FireflyIdentity, payload: &[u8]) -> anyhow::Result<DeviceProof> {
+        self.group.sign_device_proof(identity, payload).await
+    }
+
+    /// Whether `username`'s device with leaf key `credential`, in the current roster, signed the
+    /// device proof `payload`.
+    pub async fn verify_device_proof(&self, username: &str, credential: &[u8], payload: &[u8], signature: &[u8]) -> bool {
+        self.group.verify_device_proof(username, credential, payload, signature).await
     }
 
     pub async fn state(&self) -> anyhow::Result<Vec<u8>> {

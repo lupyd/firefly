@@ -2,6 +2,10 @@
 //! direct-backup key) and is not believed (its "sent by me" copies) until the user approves it
 //! on a device that is trusted; the approval reaches the account's other devices.
 //!
+//! The new device itself believes the account's existing devices (their history and decisions
+//! get through) but trusts them only provisionally: it gives them nothing, and their decisions
+//! count only provisionally, until the user approves them on the new device too.
+//!
 //! Runs against a local server (EMULATOR_MODE: token == username):
 //!   FIREFLY_BASE_URL=http://127.0.0.1:39205 EMULATOR_MODE=true cargo test -p firefly-client \
 //!     --features test-hooks --test own_device_trust_test -- --test-threads=1
@@ -178,9 +182,12 @@ async fn new_device_gets_nothing_until_the_user_approves_it() {
     // A second device registers under Bob's account (anyone with Bob's token could).
     let mut ghost = peer(&bob_n, &format!("{d}/ghost.db"), &base).await;
     let (ghost_address, ghost_device) = ghost.device().await;
-    // The new device trusts the device that already existed.
+    // The new device believes the device that already existed, but only provisionally: it gives
+    // it nothing until the user approves it here too.
     let (bob_address, bob_device) = bob.device().await;
-    assert_eq!(ghost.client.own_device_trust(bob_address, bob_device).await, OwnDeviceTrust::Trusted);
+    assert_eq!(ghost.client.own_device_trust(bob_address, bob_device).await, OwnDeviceTrust::Unknown);
+    let listed = ghost.client.own_device_trust_list().await.expect("list");
+    assert!(listed.iter().any(|e| e.address_id == bob_address && e.trusted), "the new device does not believe bob's");
 
     // Bob's device asks the user about it (the new device announces itself).
     let asked = recv(&mut bob.trust_rx, 30).await.expect("bob is asked about the new device");
@@ -201,7 +208,8 @@ async fn new_device_gets_nothing_until_the_user_approves_it() {
     bob.client.send_backup_key_sync(backup_key(&[7; 32])).await.expect("key sync");
     assert!(recv(&mut ghost.key_rx, 6).await.is_none(), "an unapproved device got the backup key");
 
-    // The user approves it on Bob's device: the held request is answered.
+    // The user approves it on Bob's device: the held request is answered. The new device takes
+    // the history and the key from the device it trusts provisionally.
     bob.client.trust_own_device(ghost_address, ghost_device).await.expect("trust");
     assert_eq!(bob.client.own_device_trust(ghost_address, ghost_device).await, OwnDeviceTrust::Trusted);
     let page = recv(&mut ghost.page_rx, 30).await.expect("history after approval");
@@ -213,6 +221,25 @@ async fn new_device_gets_nothing_until_the_user_approves_it() {
 
     bob.client.send_backup_key_sync(backup_key(&[8; 32])).await.expect("key sync");
     assert_eq!(recv(&mut ghost.key_rx, 20).await.expect("backup key after approval"), vec![8; 32]);
+
+    // The new device still gives Bob's device nothing: no backup key, and its history request
+    // waits there while the user is asked about Bob's device.
+    assert_eq!(ghost.client.own_device_trust(bob_address, bob_device).await, OwnDeviceTrust::Unknown);
+    ghost.client.send_backup_key_sync(backup_key(&[9; 32])).await.expect("key sync");
+    assert!(recv(&mut bob.key_rx, 6).await.is_none(), "a provisionally trusted device got the backup key");
+    let (_req, status) = bob.client.request_direct_history(&alice_n, u64::MAX, 50).await.expect("request");
+    assert_eq!(status, 0, "the new device is connected");
+    let asked = recv(&mut ghost.trust_rx, 20).await.expect("the new device asks about bob's device");
+    assert_eq!(asked, OwnDeviceTrustRequest { address_id: bob_address, device_id: bob_device });
+    assert!(recv(&mut bob.page_rx, 6).await.is_none(), "a provisionally trusted device got history");
+
+    // The user approves Bob's device on the new device: it is trusted in full, its held request
+    // is answered and it gets the backup key.
+    ghost.client.trust_own_device(bob_address, bob_device).await.expect("trust bob");
+    assert_eq!(ghost.client.own_device_trust(bob_address, bob_device).await, OwnDeviceTrust::Trusted);
+    recv(&mut bob.page_rx, 30).await.expect("history after approval on the new device");
+    ghost.client.send_backup_key_sync(backup_key(&[10; 32])).await.expect("key sync");
+    assert_eq!(recv(&mut bob.key_rx, 20).await.expect("backup key from the new device"), vec![10; 32]);
     let _ = alice;
 }
 
@@ -226,8 +253,8 @@ async fn approval_and_rejection_reach_the_accounts_other_devices() {
     let mut bob2 = peer(&bob_n, &format!("{d}/bob2.db"), &base).await;
     let (b2_address, b2_device) = bob2.device().await;
     let (b1_address, b1_device) = bob1.device().await;
-    // bob2 came later: it trusts bob1; bob1 approves it.
-    assert_eq!(bob2.client.own_device_trust(b1_address, b1_device).await, OwnDeviceTrust::Trusted);
+    // bob2 came later: it believes bob1 but trusts it only provisionally; bob1 approves bob2.
+    assert_eq!(bob2.client.own_device_trust(b1_address, b1_device).await, OwnDeviceTrust::Unknown);
     bob1.client.trust_own_device(b2_address, b2_device).await.expect("trust bob2");
 
     let ghost = peer(&bob_n, &format!("{d}/ghost.db"), &base).await;
@@ -235,18 +262,25 @@ async fn approval_and_rejection_reach_the_accounts_other_devices() {
     assert_eq!(bob2.client.own_device_trust(g_address, g_device).await, OwnDeviceTrust::Unknown);
     while bob2.changed_rx.try_recv().is_ok() {}
 
-    // Approved on bob1: bob2 learns it (no second prompt needed).
+    // Approved on bob1: bob2 learns it (no second prompt needed), but only provisionally, as it
+    // trusts bob1 only provisionally: it believes the ghost and gives it nothing.
     bob1.client.trust_own_device(g_address, g_device).await.expect("trust ghost");
-    let mut trusted = false;
+    let mut learned = false;
     for _ in 0..40 {
-        if bob2.client.own_device_trust(g_address, g_device).await == OwnDeviceTrust::Trusted {
-            trusted = true;
+        let list = bob2.client.own_device_trust_list().await.unwrap();
+        if list.iter().any(|e| e.address_id == g_address && e.trusted) {
+            learned = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    assert!(trusted, "bob2 did not learn the approval");
+    assert!(learned, "bob2 did not learn the approval");
     assert!(recv(&mut bob2.changed_rx, 5).await.is_some());
+    assert_eq!(bob2.client.own_device_trust(g_address, g_device).await, OwnDeviceTrust::Unknown);
+
+    // The user approves bob1 on bob2: bob2 trusts it in full from now on.
+    bob2.client.trust_own_device(b1_address, b1_device).await.expect("trust bob1");
+    assert_eq!(bob2.client.own_device_trust(b1_address, b1_device).await, OwnDeviceTrust::Trusted);
 
     // Revoked on bob2: bob1 learns it too.
     bob2.client.reject_own_device(g_address, g_device).await.expect("reject");
@@ -262,4 +296,17 @@ async fn approval_and_rejection_reach_the_accounts_other_devices() {
     let list = bob1.client.own_device_trust_list().await.unwrap();
     assert!(list.iter().any(|e| e.address_id == g_address && !e.trusted));
     assert!(list.iter().any(|e| e.address_id == b2_address && e.trusted));
+
+    // Approved on bob1 again: bob1 is trusted in full on bob2 now, so bob2 trusts the ghost in
+    // full too.
+    bob1.client.trust_own_device(g_address, g_device).await.expect("trust ghost again");
+    let mut trusted = false;
+    for _ in 0..40 {
+        if bob2.client.own_device_trust(g_address, g_device).await == OwnDeviceTrust::Trusted {
+            trusted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(trusted, "bob2 did not trust the device bob1 vouched for in full");
 }

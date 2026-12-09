@@ -2809,6 +2809,48 @@ impl FireflyClientNode {
         })
     }
 
+    /// Signs a device proof `payload` (it must start with "gopala-monitor-v1\n") with this
+    /// device's MLS signature key for the group: `{ credential, signature }`, both Uint8Array.
+    #[wasm_bindgen(js_name = signDeviceProof)]
+    pub fn sign_device_proof(&self, group_id: f64, payload: Vec<u8>) -> js_sys::Promise {
+        let mls = self.mls_client.clone();
+        let groups = self.group_info_store.clone();
+        future_to_promise(async move {
+            if !firefly_core::device_proof::has_prefix(&payload) {
+                return Err(JsValue::from_str("device proof payload must start with the device proof prefix"));
+            }
+            let client = mls.read().await.clone()
+                .ok_or_else(|| JsValue::from_str("MLS client not initialized"))?;
+            let info = groups.get(group_id as u64).await
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let group = client.load_group(group_id as u64, info.identifier).await
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let proof = group.sign_device_proof(&client.identity(), &payload).await
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let obj = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&obj, &"credential".into(), &js_sys::Uint8Array::from(proof.credential.as_slice()));
+            let _ = js_sys::Reflect::set(&obj, &"signature".into(), &js_sys::Uint8Array::from(proof.signature.as_slice()));
+            Ok(obj.into())
+        })
+    }
+
+    /// Whether `signature` over the device proof `payload` was made by the device whose leaf key
+    /// is `credential`, a leaf of `username` in the group's current roster.
+    #[wasm_bindgen(js_name = verifyDeviceProof)]
+    pub fn verify_device_proof(&self, group_id: f64, username: String, credential: Vec<u8>, payload: Vec<u8>, signature: Vec<u8>) -> js_sys::Promise {
+        let mls = self.mls_client.clone();
+        let groups = self.group_info_store.clone();
+        future_to_promise(async move {
+            let client = mls.read().await.clone()
+                .ok_or_else(|| JsValue::from_str("MLS client not initialized"))?;
+            let info = groups.get(group_id as u64).await
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            let group = client.load_group(group_id as u64, info.identifier).await
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            Ok(JsValue::from_bool(group.verify_device_proof(&username, &credential, &payload, &signature).await))
+        })
+    }
+
     #[wasm_bindgen(js_name = exportGroupMeetingKey)]
     pub fn export_group_meeting_key(&self, _group_id: f64) -> js_sys::Promise {
         future_to_promise(async move {

@@ -11,6 +11,17 @@ export declare enum UserPermission {
     NullPermission = 128
 }
 export declare const DEFAULT_GROUP_PERMISSIONS: number;
+/** `GroupMessageInner.message_type` bit of an agent card (firefly_protos::MESSAGE_TYPE_AGENT_CARD). */
+export declare const MESSAGE_TYPE_AGENT_CARD: number;
+/** Group channel kind of a workflow channel (firefly_core::config::CHANNEL_TYPE_WORKFLOW). */
+export declare const CHANNEL_TYPE_WORKFLOW = 3;
+/** Every device proof payload starts with exactly this. */
+export declare const DEVICE_PROOF_PREFIX = "gopala-monitor-v1\n";
+export interface DeviceProof {
+    /** The signing device's leaf key in the group. */
+    credential: Uint8Array;
+    signature: Uint8Array;
+}
 export interface RawUserMessage {
     id: number;
     other: string;
@@ -148,6 +159,12 @@ export declare class FireflyClientNode {
     uploadFcmToken(token?: string | null): Promise<void>;
     getConversations(token: string): Promise<any[]>;
     getGroupExtension(groupId: number): Promise<Uint8Array>;
+    /** Signs a device proof payload (it must start with "gopala-monitor-v1\n") with this device's
+     * MLS signature key for the group. `credential` is the device's leaf key in the group. */
+    signDeviceProof(groupId: number, payload: Uint8Array): Promise<DeviceProof>;
+    /** Whether `signature` over the device proof `payload` was made by the device whose leaf key is
+     * `credential`, a leaf of `username` in the group's current roster. */
+    verifyDeviceProof(groupId: number, username: string, credential: Uint8Array, payload: Uint8Array, signature: Uint8Array): Promise<boolean>;
     exportGroupMeetingKey(groupId: number): Promise<Uint8Array>;
     addFavourite(favourite: RawFavouriteMessage): Promise<number>;
     addFavorite(favorite: RawFavouriteMessage): Promise<number>;
