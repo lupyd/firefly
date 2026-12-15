@@ -5147,7 +5147,15 @@ impl FireflyWsClient {
             .ok()
             .and_then(|v| v.parse::<u64>().ok());
         let now = crate::utils::get_current_timestamp_seconds_since_epoch();
-        if crate::group::credential_due(valid_until, obtained_at, now) {
+        // A device that expired on the server and came back registers under a new address, but
+        // its credential still names the old one: the server then refuses its group messages
+        // ("not a member") and members can't use its key packages. Renew it for the new one.
+        let registered_as = client.identity().registered_as().ok();
+        let moved = registered_as.is_some_and(|registered| registered != (address_id, device_id));
+        if moved {
+            log::info!("the group credential names {registered_as:?}, this device is now ({address_id}, {device_id}): renewing it");
+        }
+        if moved || crate::group::credential_due(valid_until, obtained_at, now) {
             let renewed = client.renew_credential(token.to_string(), device_id, address_id).await?;
             self.key_value_store
                 .set(crate::group::GROUP_IDENTITY_KEY, &base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(renewed.to_vec()?))
