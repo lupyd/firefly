@@ -136,6 +136,13 @@ impl FireflyIdentity {
         })
     }
 
+    /// The (address id, device id) the server signed into this identity's credential.
+    pub fn registered_as(&self) -> anyhow::Result<(u64, u8)> {
+        let signed: protos::firefly::SignedToken = deserialize_proto(&self.credential)?;
+        let token: protos::firefly::AuthToken = deserialize_proto(&signed.payload)?;
+        Ok((token.address_id, u8::try_from(token.device_id)?))
+    }
+
     pub fn is_valid_until_secs(&self) -> anyhow::Result<u64> {
         // TODO: make this efficient
         Ok(FireflyCredential::new(self.credential.clone())?.valid_until_secs()?)
@@ -1630,4 +1637,21 @@ pub fn ensure_key_package_belongs_to(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod registered_as_tests {
+    use super::*;
+
+    #[test]
+    fn registered_as_reads_the_address_and_device_the_server_signed() {
+        let token = protos::firefly::AuthToken { username: "alice".into(), valid_until: 1, address_id: 10447, device_id: 58, ..Default::default() };
+        let signed = protos::firefly::SignedToken { kid: "k".into(), payload: serialize_proto(&token).unwrap().to_vec().into(), ..Default::default() };
+        let identity = FireflyIdentity {
+            secret: vec![1u8; 32].into(),
+            public: vec![2u8; 32].into(),
+            credential: serialize_proto(&signed).unwrap().to_vec(),
+        };
+        assert_eq!(identity.registered_as().unwrap(), (10447, 58));
+    }
 }
